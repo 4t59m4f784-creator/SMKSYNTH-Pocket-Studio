@@ -1,0 +1,43 @@
+name: Stage Pocket Studio C4.2 Beta 1
+on:
+  push:
+    branches: [release-staging/beta-1]
+    paths: [.github/workflows/stage-pocket-beta.yml]
+permissions:
+  contents: write
+concurrency: pocket-studio-beta-1-draft
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify archived R4 packages and create the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          tag=v4.2.0-beta.1
+          cia=SMKSYNTH-Pocket-Studio-C4.2-Beta-1.cia
+          dsx=SMKSYNTH-Pocket-Studio-C4.2-Beta-1.3dsx
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/76f021750c45c4abca1207d582f8ad119c24105f" --jq .content | base64 -d > "$cia"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/99ba2d214745e8448b469f198fb5607e3d040300" --jq .content | base64 -d > "$dsx"
+          printf '%s  %s\n' \
+            1eda3d7d2ff48030d2244ee4c04e521c1b17333b63f9e6a337d11444693fdc16 "$cia" \
+            98dd8c26e0c6ddd4d22571cddfc9bf69ab0d0c4c38b2b663adb4864775f3cecf "$dsx" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## Português
+          Primeira beta pública do SMKSYNTH Pocket Studio para New Nintendo 3DS XL, baseada na C4.2 MIDI R4. Os arquivos CIA e 3DSX são os binários arquivados da R4, com nomes de download da beta.
+          
+          Instale o CIA pelo FBI ou abra o 3DSX pelo Homebrew Launcher. Para tocar com o SMK-37 Pro, conecte o 3DS à rede Wi-Fi direta do teclado e selecione **SYS → DIRECT WIFI**.
+          
+          ## English
+          First public beta for New Nintendo 3DS XL, based on C4.2 MIDI R4. The CIA and 3DSX are the archived R4 binaries with beta download names.
+          
+          Install the CIA with FBI or open the 3DSX from the Homebrew Launcher. For MIDI from an SMK-37 Pro, join the keyboard’s direct Wi-Fi network and choose **SYS → DIRECT WIFI**.
+          NOTES
+          gh release create "$tag" "$cia" "$dsx" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target 8ab87a82c5ec7d6de029316e965d0c584123a2db --draft --prerelease \
+            --title "SMKSYNTH Pocket Studio C4.2 · Beta 1" --notes-file notes.md
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url
