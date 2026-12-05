@@ -37,6 +37,9 @@ jobs:
           
           Install the CIA with FBI or open the 3DSX from the Homebrew Launcher. For MIDI from an SMK-37 Pro, join the keyboard’s direct Wi-Fi network and choose **SYS → DIRECT WIFI**.
           NOTES
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url; then
+            exit 0
+          fi
           gh release create "$tag" "$cia" "$dsx" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
             --target 8ab87a82c5ec7d6de029316e965d0c584123a2db --draft --prerelease \
             --title "SMKSYNTH Pocket Studio C4.2 · Beta 1" --notes-file notes.md
