@@ -1,0 +1,7 @@
+/build/
+/generated/
+*.elf
+*.smdh
+*.cia
+*.3dsx
+__pycache__/

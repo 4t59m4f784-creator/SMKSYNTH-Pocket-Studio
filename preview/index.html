@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMKSYNTH Pocket Studio C4.2</title>
+<style>
+:root { color-scheme: dark; color: #e2e8f0; background: #080b12; font: 14px system-ui,sans-serif }
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; padding: 22px 12px }
+main { max-width: 540px; margin: auto }
+h1 { font-size: 20px; letter-spacing: .025em; margin: 0 0 3px }
+p { color: #9babc1; margin: 0 0 14px; line-height: 1.5 }
+.console { padding: 13px 12px; background: #131927; border: 1px solid #253043; border-radius: 15px; display: grid; justify-items: center; gap: 10px }
+canvas { display: block; border: 1px solid #35435d; background: #080b12; max-width: 100%; height: auto }
+#lower { touch-action: none; cursor: crosshair }
+.buttons { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap }
+button { font: inherit; color: #e2e8f0; background: #101827; border: 1px solid #35435d; border-radius: 4px; padding: 7px 12px; cursor: pointer }
+button:hover, button:focus-visible { border-color: #60b0ff }
+footer { margin-top: 13px }
+</style>
+<main>
+  <h1>SMKSYNTH Pocket Studio C4.2</h1>
+  <p id="state" role="status">Carregando a prévia do aplicativo…</p>
+  <div class="console">
+    <canvas id="upper" width="400" height="240" aria-label="Tela superior"></canvas>
+    <canvas id="lower" width="320" height="240" aria-label="Tela inferior de toque"></canvas>
+    <div class="buttons">
+      <button type="button" data-key="1">SELECT · Trocar telas</button>
+      <button type="button" data-key="0">START · Play / Stop</button>
+      <button type="button" data-key="6" aria-label="Aba anterior">L</button>
+      <button type="button" data-key="7" aria-label="Próxima aba">R</button>
+      <button type="button" data-key="8" aria-label="Parte anterior">ZL</button>
+      <button type="button" data-key="9" aria-label="Próxima parte">ZR</button>
+    </div>
+  </div>
+  <footer><p>Use o mouse ou o toque na tela inferior. Enter equivale a START, Tab a SELECT. Os projetos da prévia são salvos neste navegador.</p></footer>
+</main>
+<script type="module">
+const embeddedWasm = "{{WASM}}";
+const wordmark = new Image();
+wordmark.src = "data:image/png;base64,{{LOGO}}";
+const canvases = [document.querySelector("#upper"), document.querySelector("#lower")];
+const contexts = canvases.map(canvas => {
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.font = "10px Arial, sans-serif";
+  ctx.textBaseline = "top";
+  return ctx;
+});
+const state = document.querySelector("#state");
+let ctx = contexts[0], app, audio, node, last = performance.now();
+const decoder = new TextDecoder();
+const toColor = c => "#" + c.toString(16).padStart(6, "0");
+const bytes = (pointer, length) => new Uint8Array(app.memory.buffer, pointer, length);
+const cString = pointer => {
+  const data = bytes(pointer, Math.min(256, app.memory.buffer.byteLength - pointer));
+  return decoder.decode(data.subarray(0, data.indexOf(0)));
+};
+const download = (name, text) => {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([text], {type:"text/plain"}));
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
+const imports = {
+  env: {
+    preview_screen: index => { ctx = contexts[index]; },
+    gfx_rect: (x, y, w, h, c) => { ctx.fillStyle = toColor(c); ctx.fillRect(x, y, w, h); },
+    gfx_text: (x, y, t, c) => { ctx.fillStyle = toColor(c); ctx.fillText(cString(t), x, y+1); },
+    gfx_fit: (x, y, w, t, c, center) => {
+      ctx.save();
+      ctx.fillStyle = toColor(c);
+      ctx.textAlign = center ? "center" : "left";
+      ctx.fillText(cString(t), center ? x + w / 2 : x, y + 1, w);
+      ctx.restore();
+    },
+    gfx_logo: (x, y) => { if (wordmark.complete) ctx.drawImage(wordmark, x, y); },
+    preview_storage(slot, write, pointer, count) {
+      const key = "smksynth-pocket-c2-" + slot;
+      try {
+        if (write) {
+          const data = bytes(pointer, count);
+          // Zero runs dominate empty note grids. Escape each run as 0, length.
+          const packed = new Uint8Array(data.length * 2);
+          let used = 0;
+          for (let i = 0; i < data.length;) {
+            if (data[i]) { packed[used++] = data[i++]; continue; }
+            let n = 1;
+            while (n < 255 && i + n < data.length && !data[i + n]) n++;
+            packed[used++] = 0;
+            packed[used++] = n;
+            i += n;
+          }
+          let binary = "";
+          for (let i = 0; i < used; i += 8192)
+            binary += String.fromCharCode(...packed.subarray(i, Math.min(used, i + 8192)));
+          localStorage.setItem(key, btoa(binary));
+          return count;
+        }
+        const value = localStorage.getItem(key);
+        const previous = !value && slot < 4 ? localStorage.getItem("smksynth-pocket-c1-slot-" + slot) : null;
+        if (!value && !previous) return 0;
+        const binary = atob(value || previous), target = bytes(pointer, count);
+        let at = 0;
+        for (let i = 0; i < binary.length;) {
+          const b = binary.charCodeAt(i++);
+          if (previous || b) {
+            if (at >= count) return 0;
+            target[at++] = b;
+          } else {
+            const n = binary.charCodeAt(i++);
+            if (!n || at + n > count) return 0;
+            target.fill(0, at, at + n);
+            at += n;
+          }
+        }
+        return at;
+      } catch { return 0; }
+    },
+    preview_log(pointer) {
+      const values = new Uint32Array(app.memory.buffer, pointer, 6);
+      download("diagnostics-preview.txt", "SMKSYNTH C4.2 · prévia WebAssembly\nMédia: " + values[0] +
+        " µs\nMáxima: " + values[1] + " µs\nFPS: " + values[5] + "\n");
+      return 1;
+    }
+  },
+  wasi_snapshot_preview1: {
+    clock_time_get(_, __, pointer) {
+      new DataView(app.memory.buffer).setBigUint64(pointer, BigInt(Math.floor(performance.now()*1e6)), true);
+      return 0;
+    },
+    fd_prestat_get: () => 8, fd_prestat_dir_name: () => 8,
+    random_get(pointer, count) {
+      crypto.getRandomValues(bytes(pointer, count));
+      return 0;
+    },
+    proc_exit: code => { throw new Error("DSP interrompido (" + code + ")"); }
+  }
+};
+let analogDirection = 0;
+const keyMap = {
+  Enter:0, Tab:1, a:2, Escape:3, x:4, y:5, "[":6, "]":7, ",":8, ".":9,
+  ArrowLeft:10, ArrowRight:11, ArrowUp:12, ArrowDown:13, "-":14, "+":15, "=":15
+};
+async function audioOn() {
+  if (audio) { if (audio.state !== "running") await audio.resume(); return; }
+  try {
+    audio = new AudioContext({sampleRate:44100});
+    node = audio.createScriptProcessor(512, 0, 2);
+    node.onaudioprocess = e => {
+      const start = performance.now();
+      const pointer = app.pocket_render();
+      app.pocket_timing(Math.round((performance.now() - start)*1000));
+      const stream = new Int16Array(app.memory.buffer, pointer, 1024);
+      for (let channel = 0; channel < 2; channel++) {
+        const out = e.outputBuffer.getChannelData(channel);
+        for (let i = 0; i < out.length; i++) out[i] = stream[i*2+channel] / 32768;
+      }
+    };
+    node.connect(audio.destination);
+    await audio.resume();
+    state.textContent = "Prévia interativa com as engines ANALOG e DRUM-X.";
+  } catch (err) { state.textContent = "Áudio indisponível neste navegador. " + err.message; }
+}
+const lower = canvases[1];
+function touch(event, drag) {
+  const box = lower.getBoundingClientRect();
+  const x = Math.min(319, Math.max(0, Math.floor((event.clientX-box.left)*320/box.width)));
+  const y = Math.min(239, Math.max(0, Math.floor((event.clientY-box.top)*240/box.height)));
+  app.pocket_touch(x,y,drag?1:0);
+}
+try {
+  const binary = Uint8Array.from(atob(embeddedWasm), ch => ch.charCodeAt(0));
+  app = (await WebAssembly.instantiate(binary,imports)).instance.exports;
+  app._initialize?.();
+  app.pocket_init();
+  state.textContent = "Prévia interativa. Toque em PLAY para ouvir a composição de demonstração.";
+  lower.addEventListener("pointerdown", event => {
+    audioOn();
+    lower.setPointerCapture(event.pointerId);
+    touch(event,false);
+  });
+  lower.addEventListener("pointermove", event => { if (lower.hasPointerCapture(event.pointerId)) touch(event,true); });
+  for (const type of ["pointerup","pointercancel"]) lower.addEventListener(type, () => app.pocket_release());
+  for (const button of document.querySelectorAll("[data-key]")) button.onclick = () => {
+    audioOn();
+    app.pocket_button(+button.dataset.key,1);
+  };
+  for (const type of ["keydown","keyup"]) addEventListener(type,event => {
+    const key = keyMap[event.key];
+    if (key === undefined || (event.target.tagName === "BUTTON" && key === 0)) return;
+    event.preventDefault();
+    if (key >= 14) {
+      if (event.repeat) return;
+      analogDirection = type === "keydown" ? key === 14 ? -1 : 1 : 0;
+      app.pocket_analog(analogDirection,performance.now()>>>0);
+      return;
+    }
+    if (event.repeat && key < 10) return;
+    if (type === "keydown") audioOn();
+    app.pocket_button(key,type === "keydown" ? 1 : 0);
+  });
+  addEventListener("blur", () => {
+    analogDirection = 0;
+    app.pocket_analog(0,performance.now()>>>0);
+  });
+  function frame(now) {
+    app.pocket_analog(analogDirection,now>>>0);
+    app.pocket_draw(Math.min(240,Math.round(1000/Math.max(1,now-last))));
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+} catch (err) { state.textContent = "Falha ao abrir a prévia. " + err.message; }
+</script>
+</html>
